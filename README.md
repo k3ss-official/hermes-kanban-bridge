@@ -6,7 +6,7 @@ For a new Codex session on the M4, read [START-HERE.md](START-HERE.md) first.
 
 ## First run on the Mac
 
-Use the macOS account that owns Hermes. Clone this private repository into a permanent location with `gh repo clone k3ss-official/hermes-kanban-bridge ~/hermes-bridge`. Keep it outside Downloads, synced folders and agent workspaces. The example uses a signed-in Codex CLI in read-only mode, an existing `default` board and an installed `director` profile. Substitute the actual profile slug, including `default` if that is Director. Use a separate installed reviewer with `--reviewer gatekeeper` if appropriate.
+Use the macOS account that owns Hermes. Clone this private repository into a permanent location with `gh repo clone k3ss-official/-hermes-kanban-bridge ~/hermes-bridge`. Keep it outside Downloads, synced folders and agent workspaces. The example uses a signed-in Codex CLI in read-only mode, an existing `default` board and an installed `director` profile. Substitute the actual profile slug, including `default` if that is Director. Use a separate installed reviewer with `--reviewer gatekeeper` if appropriate.
 
 ```sh
 cd ~/hermes-bridge
