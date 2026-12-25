@@ -1,0 +1,33 @@
+#!/bin/sh
+set -eu
+cd "$(dirname "$0")"
+umask 077
+source_dir="${BRIDGE_HERMES_SOURCE:-$HOME/.hermes/hermes-agent}"
+if test -d "$source_dir/hermes_cli"; then
+    export PYTHONPATH="$source_dir${PYTHONPATH:+:$PYTHONPATH}"
+fi
+if test -z "${BRIDGE_PYTHON:-}"; then
+    managed=""
+    if test -f "$source_dir/pm/environments.py"; then
+        managed=$(python3 -c 'from pathlib import Path
+from pm.environments import committed_venv, venv_python
+import sys
+v = committed_venv(Path(sys.argv[1]))
+if v: print(venv_python(v))' "$source_dir" 2>/dev/null || true)
+    fi
+    for py in "$managed" "$source_dir/venv/bin/python" "$source_dir/.venv/bin/python" "$HOME/.hermes/venv/bin/python" python3; do
+        if "$py" -c 'from hermes_cli import kanban_db, kanban_db_connect' >/dev/null 2>&1; then
+            BRIDGE_PYTHON="$py"
+            break
+        fi
+    done
+fi
+if test -z "${BRIDGE_PYTHON:-}"; then
+    echo "Cannot import Hermes. Set BRIDGE_PYTHON and BRIDGE_HERMES_SOURCE to your Hermes Python and checkout." >&2
+    exit 1
+fi
+case "${1:-}" in
+    test) exec "$BRIDGE_PYTHON" test_bridge.py ;;
+    init|install|stop|sync|remove|plist) exec "$BRIDGE_PYTHON" manage.py "$@" ;;
+    *) exec "$BRIDGE_PYTHON" bridge.py "$@" ;;
+esac

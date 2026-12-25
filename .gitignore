@@ -1,0 +1,9 @@
+bridge.json
+*.token
+*.log
+__pycache__/
+.env
+*.status.json
+*.status.tmp
+.ruff_cache/
+.DS_Store
