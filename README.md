@@ -2,9 +2,21 @@
 
 Director stays in charge of routing. The Hermes gateway handles local profiles and review. This service claims ordinary ready cards assigned to exact external names like `ext-codex`. It writes through the installed Hermes Python functions. All task state stays in the existing board.
 
-For a new Codex session on the M4, read [START-HERE.md](START-HERE.md) first.
+**[Connect another AI](CONNECT.md)** covers local CLIs, custom agents, remote workers, MCP, HTTP and A2A. For the existing M4 installation, read [the deployment handoff](START-HERE.md) before making changes.
+
+## Routing a saved card
+
+On the installed Hermes 1.0.8 build, automatic triage uses the installed profile roster. The decomposer rewrites unrecognised names to the default assignee. Leave the saved card assigned to the native Director. Ask the Director to use the `external-kanban-workers` skill and create a separate external stage with `kanban_create`. The skill is available to the profile when it runs. It does not change the auxiliary decomposer, the dashboard picker or existing assignments.
+
+For example, save this as one routing request for the Director on the default board.
+
+> Use external-kanban-workers to assign a read-only Codex analysis of this public question. Which word occurs twice in "red blue red"? Create a scratch card for the analysis, then a native receipt card with the analysis as its parent. Return both card IDs. The reviewer should include the verified answer in the approval summary.
+
+Use a fresh request identifier for each job. Use stable idempotency keys on retries. Keep the external brief self-contained. Linking a parent shares that parent's summary and evidence with the external worker. Review is post-execution.
 
 ## First run on the Mac
+
+If the service is already installed, use [the worker registration procedure](CONNECT.md#register-a-worker-on-an-existing-bridge) instead of cloning over it.
 
 Use the macOS account that owns Hermes. Clone this private repository into a permanent location with `gh repo clone k3ss-official/-hermes-kanban-bridge ~/hermes-bridge`. Keep it outside Downloads, synced folders and agent workspaces. The example uses a signed-in Codex CLI in read-only mode, an existing `default` board and an installed `director` profile. Substitute the actual profile slug, including `default` if that is Director. Use a separate installed reviewer with `--reviewer gatekeeper` if appropriate.
 
@@ -17,7 +29,9 @@ hermes profile list
 ./run doctor
 ```
 
-Check the printed board path, agent names and reviewer. Init only creates local files. The tests use disposable boards. Doctor checks the installed Python functions, board file, profiles, command paths and private token permissions. It does not check provider sign-in, run a model or test gateway permissions.
+Check the printed board path, agent names and reviewer. Init only creates local files. The tests use disposable boards. Doctor checks the installed Python functions, board file, profiles, command paths, private token permissions, review dispatch and the dispatcher's local profile eligibility. A running gateway and provider access still need a live check. The Codex preset uses an ephemeral read-only session without loading user configuration. Check that the installed CLI supports these flags and can authenticate with its existing login.
+
+Use `./run probe --cli codex` or `./run probe --cli claude` for a live text check before routing a card. The command uses provider quota and never writes to the board. To initialise both workers on a **new** installation with the default Director, use `./run init --director default --board default --cli codex --cli claude` in place of the single-worker init above.
 
 If the launcher cannot find Hermes, use the exact Python environment and checkout used by your working Hermes install. The launcher checks the managed environment and common venv locations under `~/.hermes/hermes-agent`, then Python on PATH. Override either location as needed.
 
@@ -28,7 +42,7 @@ export BRIDGE_PYTHON="/absolute/path/to/its/bin/python"
 ./run doctor
 ```
 
-Start once in a terminal to watch it work. **Starting the service picks up existing ready tasks for configured names and can incur model charges.** Keep your normal Hermes gateway running. Verify that automatic review dispatch is enabled and that the reviewer is permitted by any `kanban.dispatch_profiles` list.
+Start once in a terminal to watch it work. **Starting the service picks up existing ready tasks for configured names and can incur model charges.** Check for existing assignments first. Keep your normal Hermes gateway running. Only configurations with pull workers open the loopback HTTP listener.
 
 ```sh
 ./run serve
@@ -59,6 +73,7 @@ The skill supplies routing guidance. It cannot override profile restrictions, fo
 
 ### Manage the service
 
+- To pause without removing files, wait for active jobs to finish, then run `launchctl bootout "gui/$(id -u)/local.hermes.kanban-bridge"`. To resume in the same login session run `launchctl bootstrap "gui/$(id -u)" "$HOME/Library/LaunchAgents/local.hermes.kanban-bridge.plist"`. The saved plist also loads at the next login.
 - `./run status` reads a health snapshot updated every ten seconds. Times are Unix seconds. Local contact means a poll or update. It does not prove model availability. Pull contact means a worker has connected.
 - `./run roster` shows the configured workers. `./run skill` previews Director's skill. `./run sync` refreshes that skill without installing a service.
 - To edit `bridge.json`, drain jobs, run `./run stop`, edit, then `./run doctor` and `./run install`. Repeat after a Hermes upgrade, including `./run test` before installation. Refresh Director's session.
@@ -80,7 +95,7 @@ Init accepts multiple flags in one invocation, for example `./run init --directo
     "ext-codex": {
       "type": "cli",
       "capabilities": "Inspect code, diagnose failures and propose changes",
-      "command": ["codex", "exec", "--skip-git-repo-check", "--sandbox", "read-only", "-"],
+      "command": ["codex", "exec", "--ignore-user-config", "--ephemeral", "--skip-git-repo-check", "--sandbox", "read-only", "-"],
       "roots": ["/Users/me/Projects/example"],
       "reviewer": "director"
     },
@@ -126,7 +141,7 @@ ssh -N -L 127.0.0.1:18763:127.0.0.1:18763 bridge-user@your-m4
 In another terminal on that worker host, run a signed-in CLI in a disposable directory per task.
 
 ```sh
-python3 poll.py --token-file ./ext-research.token -- codex exec --skip-git-repo-check --sandbox read-only -
+python3 poll.py --token-file ./ext-research.token -- codex exec --ignore-user-config --ephemeral --skip-git-repo-check --sandbox read-only -
 ```
 
 Add `--once` before `--` to check only once, or `--json` for the structured adapter. Poll stops on connection failure. Check the card before restarting it.
@@ -164,4 +179,4 @@ Treat the lease like a credential. Do not put it into prompts. A 401 means an in
 
 ## Verification
 
-Developed against [Hermes Agent 1.0.6 at 09d19b2](https://github.com/NousResearch/hermes-agent/tree/09d19b2c11b406b687b1516b237030960ea52fa8). Uses internal Python interfaces. No Hermes source patches or extra bridge packages required. The test suite runs the real Kanban database and dispatcher with simulated model results, local subprocesses, an HTTP server, an MCP stdio process and a mock A2A endpoint. It checks skill generation and parses the LaunchAgent plist. Live provider calls, Director model choices and macOS service startup require verification on the target host.
+Originally developed against [Hermes Agent 1.0.6 at 09d19b2](https://github.com/NousResearch/hermes-agent/tree/09d19b2c11b406b687b1516b237030960ea52fa8). See [the M4 verification record](START-HERE.md#verification-record) for the live Hermes 1.0.8 result. The bridge depends on internal Python interfaces. Run `./run test` and `./run doctor` after upgrades. The isolated tests exercise the native database and dispatcher with simulated model results, local subprocesses, a loopback HTTP server, MCP stdio and a mock A2A endpoint.
