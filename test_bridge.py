@@ -11,6 +11,7 @@ import unittest
 from concurrent.futures import ThreadPoolExecutor
 from http.server import BaseHTTPRequestHandler
 from pathlib import Path
+from unittest.mock import patch
 
 if __name__ != "__main__":
     raise unittest.SkipTest(
@@ -132,6 +133,62 @@ class Tests(unittest.TestCase):
             self.b.update("ext-two", nextjob["lease"], "submit", "Done")["status"],
             "done",
         )
+
+    def test_dispatch_permissions(self):
+        self.b.check_dispatch()
+        with patch.object(dispatcher, "review_dispatch_enabled", return_value=False):
+            self.assertRaises(Refused, self.b.check_dispatch)
+        with patch.object(dispatcher, "_profile_exists_fn", return_value=lambda _: False):
+            self.assertRaises(Refused, self.b.check_dispatch)
+
+    def test_claude_probe(self):
+        import manage
+
+        def answer(entry, job, heartbeat, stop):
+            self.assertTrue(Path(job["cwd"]).is_dir())
+            self.assertNotIn("lease", job)
+            self.assertNotIn("HERMES_HOME", entry.get("env", []))
+            return {"action": "submit", "text": job["task"]["body"].split()[-1]}
+
+        with patch.object(manage.runners, "run_cli", side_effect=answer):
+            entry = manage.probe("claude", "default")["ext-claude"]
+        self.assertEqual(entry, manage.cli_entry("claude", "default"))
+        self.assertEqual(entry["reviewer"], "default")
+        cmd = entry["command"]
+        for flag in ("--restricted", "--strict-mcp-config", "--no-session-persistence"):
+            self.assertIn(flag, cmd)
+        self.assertEqual(cmd[cmd.index("--tools") + 1], "Read,Grep,Glob")
+        self.assertEqual(kb.list_tasks(self.c), [])
+
+    def test_probe_refuses_unverified_provider(self):
+        import manage
+
+        failure = {"action": "submit", "text": "Login required"}
+        with patch.object(manage.runners, "run_cli", return_value=failure):
+            self.assertRaises(Refused, manage.probe, "claude", "default")
+        with patch.object(manage.runners, "run_cli", side_effect=ChildProcessError(1)):
+            self.assertRaises(Refused, manage.probe, "claude", "default")
+
+    def test_local_service_without_listener(self):
+        import signal
+        import bridge
+
+        self.agents = {"ext-local": {
+            "type": "cli", "command": ["/bin/echo"], "capabilities": "test",
+            "reviewer": "default",
+        }}
+        b = Bridge(write_config(self.board, self.agents))
+        def stop_after_publish():
+            signal.raise_signal(signal.SIGTERM)
+
+        with (
+            patch.object(bridge, "Server") as server,
+            patch.object(b, "publish", side_effect=stop_after_publish),
+        ):
+            for sig in (signal.SIGINT, signal.SIGTERM):
+                self.addCleanup(signal.signal, sig, signal.getsignal(sig))
+            bridge.serve(b)
+            server.assert_not_called()
 
     def test_http_mcp(self):
         port = self.start()
@@ -393,7 +450,13 @@ class Tests(unittest.TestCase):
             "ext-remote",
             (root / "home/skills/external-kanban-workers/SKILL.md").read_text(),
         )
-        self.assertEqual(plistlib.loads(run("plist"))["ProgramArguments"][-1], "serve")
+        import pwd
+
+        plist = plistlib.loads(run("plist"))
+        self.assertEqual(plist["ProgramArguments"][-1], "serve")
+        self.assertEqual(
+            plist["EnvironmentVariables"]["USER"], pwd.getpwuid(os.getuid()).pw_name
+        )
 
 
 if __name__ == "__main__":

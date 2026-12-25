@@ -69,6 +69,8 @@ def native_check():
             set(args) <= inspect.signature(fn).parameters.keys(),
             f"Incompatible Hermes {fn.__name__}",
         )
+    for name in ("review_dispatch_enabled", "_profile_exists_fn"):
+        require(callable(getattr(dispatch, name, None)), f"Incompatible Hermes {name}")
 
 
 class Bridge:
@@ -200,6 +202,15 @@ class Bridge:
         reviewer = self.agents[name].get("reviewer")
         if reviewer:
             require(profile_exists(reviewer), f"Missing reviewer: {reviewer}")
+
+    def check_dispatch(self) -> None:
+        """Check the same review gates as the installed Hermes dispatcher."""
+        require(dispatch.review_dispatch_enabled(), "Native review dispatch disabled")
+        permitted = dispatch._profile_exists_fn()
+        require(permitted is not None, "Cannot verify native dispatch permissions")
+        for profile in {self.director, *(a.get("reviewer") for a in self.agents.values())}:
+            if profile:
+                require(permitted(profile), f"Native dispatch unavailable for {profile}")
 
     def roster(self):
         return {
@@ -556,11 +567,12 @@ def serve(b):
     stop = threading.Event()
     with (
         open(str(b.path) + ".bridge.lock", "a") as lock,
-        Server(("127.0.0.1", b.port), Handler) as server,
+        (Server(("127.0.0.1", b.port), Handler) if b.tokens else contextlib.nullcontext()) as server,
     ):
         fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
-        server.bridge = b
-        server.timeout = 0.5
+        if server:
+            server.bridge = b
+            server.timeout = 0.5
         for sig in (signal.SIGINT, signal.SIGTERM):
             signal.signal(sig, lambda *_: stop.set())
         threads = [
@@ -570,14 +582,17 @@ def serve(b):
         ]
         for t in threads:
             t.start()
-        LOG.info("Serving %s on 127.0.0.1:%s", b.path, b.port)
+        LOG.info("Serving %s (%s)", b.path, f"127.0.0.1:{b.port}" if server else "no listener")
         try:
             due = 0
             while not stop.is_set():
                 if time.monotonic() >= due:
                     b.publish()
                     due = time.monotonic() + 10
-                server.handle_request()
+                if server:
+                    server.handle_request()
+                else:
+                    stop.wait(0.5)
         finally:
             stop.set()
             b.status_path.unlink(missing_ok=True)
@@ -593,6 +608,8 @@ def main():
     p.add_argument("--config", default="bridge.json")
     args = p.parse_args()
     b = Bridge(args.config)
+    if args.action in ("doctor", "serve"):
+        b.check_dispatch()
     if args.action == "serve":
         serve(b)
     elif args.action == "status":
@@ -609,7 +626,7 @@ def main():
         )
         for name, a in b.roster().items():
             print(
-                f"- `{name}` — {a['capabilities']}. Reviewer {a['reviewer'] or 'none, direct completion'}. "
+                f"- `{name}` — {a['capabilities'].rstrip('.')}. Reviewer {a['reviewer'] or 'none, direct completion'}. "
                 f"Approved directories {a['roots'] or 'none'}."
             )
     else:

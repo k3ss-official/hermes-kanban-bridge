@@ -36,6 +36,7 @@ class Worker:
             with self.opener.open(req, timeout=20) as response:
                 return json.load(response)
         except urllib.error.HTTPError as e:
+            e.close()
             raise RuntimeError(f"Bridge refused request ({e.code})") from None
 
     def claim(self):

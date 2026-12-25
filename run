@@ -28,6 +28,6 @@ if test -z "${BRIDGE_PYTHON:-}"; then
 fi
 case "${1:-}" in
     test) exec "$BRIDGE_PYTHON" test_bridge.py ;;
-    init|install|stop|sync|remove|plist) exec "$BRIDGE_PYTHON" manage.py "$@" ;;
+    init|probe|install|stop|sync|remove|plist) exec "$BRIDGE_PYTHON" manage.py "$@" ;;
     *) exec "$BRIDGE_PYTHON" bridge.py "$@" ;;
 esac
